@@ -105,6 +105,23 @@ Ctrl-C was pressed to stop the GIFs.
 When `viu` receives only one file and it is GIF, it will be displayed over and over until Ctrl-C is
 pressed. However, when couple of files are up for display the GIF will be displayed only once.
 
+### Gallery mode
+Pass `-g` (`--gallery`) to browse the images one at a time, full screen, instead of printing them all:
+
+```
+viu -g ~/Pictures        # add -r to include subdirectories
+```
+
+| Keys | Action |
+| --- | --- |
+| `→` `l` `n` `>` `Space` `PageDown` | Next image |
+| `←` `h` `p` `<` `Backspace` `PageUp` | Previous image |
+| `Home` `g` / `End` `G` | First / last image |
+| `q` `Esc` `Ctrl-C` | Quit |
+
+GIFs keep playing while you navigate. When a directory is passed, only files with an image
+extension are included.
+
 ### iTerm note
 iTerm can handle GIFs by itself with better performance, but configuration through `--once`
 and `--frame-rate` will have no effect there.
@@ -150,6 +167,8 @@ Options:
           Loop only once through the gif
   -s, --static
           Show only the first frame of the gif
+  -g, --gallery
+          Browse the images one at a time (arrows/h/l to navigate, q to quit)
   -H, --help
           Print help information
   -V, --version

@@ -9,6 +9,7 @@ pub struct Config<'a> {
     pub caption: bool,
     pub recursive: bool,
     pub static_gif: bool,
+    pub gallery: bool,
     pub viuer_config: ViuerConfig,
     pub frame_duration: Option<Duration>,
 }
@@ -67,6 +68,7 @@ impl<'a> Config<'a> {
             caption: matches.get_flag("caption"),
             recursive: matches.get_flag("recursive"),
             static_gif,
+            gallery: matches.get_flag("gallery"),
             viuer_config,
             frame_duration,
         }
@@ -80,6 +82,7 @@ impl<'a> Config<'a> {
             caption: false,
             recursive: false,
             static_gif: false,
+            gallery: false,
             viuer_config: ViuerConfig {
                 absolute_offset: false,
                 use_kitty: false,

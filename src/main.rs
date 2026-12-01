@@ -6,6 +6,7 @@ use clap::{
 
 mod app;
 mod config;
+mod gallery;
 
 use config::Config;
 
@@ -109,6 +110,13 @@ fn main() {
                 .long("static")
                 .action(SetTrue)
                 .help("Show only the first frame of the gif"),
+        )
+        .arg(
+            Arg::new("gallery")
+                .short('g')
+                .long("gallery")
+                .action(SetTrue)
+                .help("Browse the images one at a time (arrows/h/l to navigate, q to quit)"),
         )
         .disable_help_flag(true)
         .arg(

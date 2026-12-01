@@ -12,6 +12,12 @@ type TxRx<'a> = (&'a mpsc::Sender<bool>, &'a mpsc::Receiver<bool>);
 
 // TODO: Create a viu-specific result and error types, do not reuse viuer's
 pub fn run(mut conf: Config) -> ViuResult {
+    // The gallery runs in raw mode, where Ctrl-C arrives as a key event, so it handles quitting
+    // itself and must not install the signal handler below.
+    if conf.gallery {
+        return crate::gallery::run(&conf);
+    }
+
     //create two channels so that ctrlc-handler and the main thread can pass messages in order to
     // communicate when printing must be stopped without distorting the current frame
     let (tx_ctrlc, rx_print) = mpsc::channel();
@@ -151,31 +157,7 @@ fn try_print_gif<R>(conf: &Config, input_stream: R, (tx, rx): TxRx) -> ViuResult
 where
     R: Read + BufRead + Seek,
 {
-    //read all frames of the gif and resize them all at once before starting to print them
-    let resized_frames: Vec<(Duration, DynamicImage)> = GifDecoder::new(input_stream)?
-        .into_frames()
-        .collect_frames()?
-        .into_iter()
-        .map(|f| {
-            let delay = Duration::from(f.delay());
-            // Keep the image as it is for Kitty and iTerm, it will be printed in full resolution there
-            if (conf.viuer_config.use_iterm && viuer::is_iterm_supported())
-                || (conf.viuer_config.use_kitty
-                    && viuer::get_kitty_support() != viuer::KittySupport::None)
-            {
-                (delay, DynamicImage::ImageRgba8(f.into_buffer()))
-            } else {
-                (
-                    delay,
-                    viuer::resize(
-                        &DynamicImage::ImageRgba8(f.into_buffer()),
-                        conf.viuer_config.width,
-                        conf.viuer_config.height,
-                    ),
-                )
-            }
-        })
-        .collect();
+    let resized_frames = load_gif_frames(&conf.viuer_config, input_stream)?;
 
     'infinite: loop {
         let mut iter = resized_frames.iter().peekable();
@@ -220,6 +202,41 @@ where
         }
     }
     Ok(())
+}
+
+/// Decode all frames of a gif and resize them up front (except for Kitty and iTerm, which print
+/// in full resolution), so that playback is smooth.
+pub(crate) fn load_gif_frames<R>(
+    conf: &viuer::Config,
+    input_stream: R,
+) -> ViuResult<Vec<(Duration, DynamicImage)>>
+where
+    R: BufRead + Seek,
+{
+    let frames = GifDecoder::new(input_stream)?
+        .into_frames()
+        .collect_frames()?
+        .into_iter()
+        .map(|f| {
+            let delay = Duration::from(f.delay());
+            // Keep the image as it is for Kitty and iTerm, it will be printed in full resolution there
+            if (conf.use_iterm && viuer::is_iterm_supported())
+                || (conf.use_kitty && viuer::get_kitty_support() != viuer::KittySupport::None)
+            {
+                (delay, DynamicImage::ImageRgba8(f.into_buffer()))
+            } else {
+                (
+                    delay,
+                    viuer::resize(
+                        &DynamicImage::ImageRgba8(f.into_buffer()),
+                        conf.width,
+                        conf.height,
+                    ),
+                )
+            }
+        })
+        .collect();
+    Ok(frames)
 }
 
 #[cfg(test)]
