@@ -30,8 +30,6 @@ enum Action {
 enum Content {
     Still(DynamicImage),
     Animated(Vec<(Duration, DynamicImage)>),
-    /// A gif printed straight from the file, letting iTerm animate it natively.
-    NativeGif,
     Failed(String),
 }
 
@@ -43,7 +41,11 @@ impl TerminalGuard {
     fn new() -> std::io::Result<Self> {
         terminal::enable_raw_mode()?;
         let guard = TerminalGuard;
-        execute!(stdout(), EnterAlternateScreen, cursor::Hide)?;
+        execute!(stdout(), EnterAlternateScreen)?;
+        // ConPTY only forwards cursor moves to the terminal while the cursor is visible. Images
+        // are drawn at the terminal's cursor, so hiding it there puts them in the wrong place.
+        #[cfg(not(windows))]
+        execute!(stdout(), cursor::Hide)?;
         Ok(guard)
     }
 }
@@ -64,11 +66,14 @@ pub fn run(conf: &Config) -> ViuResult {
         return Err(Error::other("No images found.").into());
     }
 
-    // viuer's kitty detection queries the terminal through stdin. Run it (and the iTerm check)
-    // now, so the results are cached before crossterm's event reader owns the input.
-    let use_kitty =
-        conf.viuer_config.use_kitty && viuer::get_kitty_support() != viuer::KittySupport::None;
+    // Detect the protocol now, before raw mode, so the results are cached before crossterm's
+    // event reader owns the input. Use the same order as viuer: only query for kitty support
+    // when iTerm is not available. The kitty query reads the terminal's reply from stdin, and on
+    // some terminals (e.g. WezTerm on Windows) that reply never arrives and the query blocks.
     let use_iterm = conf.viuer_config.use_iterm && viuer::is_iterm_supported();
+    let use_kitty = !use_iterm
+        && conf.viuer_config.use_kitty
+        && viuer::get_kitty_support() != viuer::KittySupport::None;
 
     let view = viuer::Config {
         absolute_offset: true,
@@ -82,15 +87,22 @@ pub fn run(conf: &Config) -> ViuResult {
     let mut idx = 0;
 
     'image: loop {
-        let content = load(&files[idx], &view, use_iterm, conf.static_gif);
+        // Clear first and say what is happening, so the screen is not blank while a large image
+        // is being decoded.
         clear_screen(use_kitty)?;
+        draw_status(idx, &files, "loading…")?;
+        let content = load(&files[idx], &view, conf.static_gif);
+        let status = match &content {
+            Content::Failed(e) => format!("error: {}", e),
+            _ => HINT.to_string(),
+        };
 
         let mut frame = 0;
         let mut dirty = true;
         loop {
             if dirty {
-                draw(&content, frame, &files[idx], &view)?;
-                draw_status(idx, &files, &content)?;
+                draw(&content, frame, &view)?;
+                draw_status(idx, &files, &status)?;
                 dirty = false;
             }
 
@@ -156,28 +168,22 @@ fn collect_dir(dir: &Path, recursive: bool, files: &mut Vec<PathBuf>) -> ViuResu
     Ok(())
 }
 
-fn load(path: &Path, view: &viuer::Config, use_iterm: bool, static_gif: bool) -> Content {
-    match try_load(path, view, use_iterm, static_gif) {
+fn load(path: &Path, view: &viuer::Config, static_gif: bool) -> Content {
+    match try_load(path, view, static_gif) {
         Ok(content) => content,
         Err(e) => Content::Failed(e.to_string()),
     }
 }
 
-fn try_load(
-    path: &Path,
-    view: &viuer::Config,
-    use_iterm: bool,
-    static_gif: bool,
-) -> ViuResult<Content> {
+fn try_load(path: &Path, view: &viuer::Config, static_gif: bool) -> ViuResult<Content> {
     let mut file = fs::File::open(path)?;
     let mut magic = [0u8; 20];
     let _ = file.read(&mut magic)?;
     file.seek(SeekFrom::Start(0))?;
 
+    // GIFs are always animated here, even on iTerm: letting the terminal play the file natively
+    // does not work everywhere (e.g. WezTerm on Windows shows nothing).
     if image::guess_format(&magic).ok() == Some(ImageFormat::Gif) {
-        if use_iterm && !static_gif {
-            return Ok(Content::NativeGif);
-        }
         let mut frames = load_gif_frames(view, BufReader::new(file))?;
         if static_gif || frames.len() == 1 {
             if frames.is_empty() {
@@ -201,10 +207,21 @@ fn clear_screen(use_kitty: bool) -> ViuResult {
         write!(out, "\x1b_Ga=d\x1b\\")?;
     }
     execute!(out, Clear(ClearType::All), cursor::MoveTo(0, 0))?;
+    #[cfg(windows)]
+    conpty_sync();
     Ok(())
 }
 
-fn draw(content: &Content, frame: usize, path: &Path, view: &viuer::Config) -> ViuResult {
+/// On Windows, output goes through ConPTY, which keeps its own copy of the screen and repaints
+/// it to the terminal on its own schedule, while image escape sequences are passed straight
+/// through. Wait for ConPTY to forward the clear and the cursor position before printing an
+/// image, otherwise the image can land wherever the terminal's cursor happened to be.
+#[cfg(windows)]
+fn conpty_sync() {
+    std::thread::sleep(Duration::from_millis(50));
+}
+
+fn draw(content: &Content, frame: usize, view: &viuer::Config) -> ViuResult {
     match content {
         Content::Still(img) => {
             viuer::print(img, view)?;
@@ -212,21 +229,20 @@ fn draw(content: &Content, frame: usize, path: &Path, view: &viuer::Config) -> V
         Content::Animated(frames) => {
             viuer::print(&frames[frame].1, view)?;
         }
-        Content::NativeGif => {
-            viuer::print_from_file(path, view)?;
-        }
         Content::Failed(_) => {}
     }
     Ok(())
 }
 
-fn draw_status(idx: usize, files: &[PathBuf], content: &Content) -> ViuResult {
+fn draw_status(idx: usize, files: &[PathBuf], message: &str) -> ViuResult {
     let (cols, rows) = terminal::size()?;
-    let name = files[idx].display();
-    let text = match content {
-        Content::Failed(e) => format!("[{}/{}] {}: {}", idx + 1, files.len(), name, e),
-        _ => format!("[{}/{}] {}   {}", idx + 1, files.len(), name, HINT),
-    };
+    let text = format!(
+        "[{}/{}] {}   {}",
+        idx + 1,
+        files.len(),
+        files[idx].display(),
+        message
+    );
     let text: String = text.chars().take(cols as usize).collect();
 
     let mut out = stdout();
@@ -371,19 +387,19 @@ mod test {
     fn test_load_without_extension() {
         let view = Config::test_config().viuer_config;
         assert!(matches!(
-            load(Path::new("img/bfa"), &view, false, false),
+            load(Path::new("img/bfa"), &view, false),
             Content::Still(_)
         ));
         assert!(matches!(
-            load(Path::new("img/giphy.gif"), &view, false, false),
+            load(Path::new("img/giphy.gif"), &view, false),
             Content::Animated(_)
         ));
         assert!(matches!(
-            load(Path::new("img/giphy.gif"), &view, false, true),
+            load(Path::new("img/giphy.gif"), &view, true),
             Content::Still(_)
         ));
         assert!(matches!(
-            load(Path::new("Cargo.toml"), &view, false, false),
+            load(Path::new("Cargo.toml"), &view, false),
             Content::Failed(_)
         ));
     }
