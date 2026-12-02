@@ -114,8 +114,9 @@ viu -g ~/Pictures        # add -r to include subdirectories
 
 | Keys | Action |
 | --- | --- |
-| `→` `l` `n` `>` `Space` `PageDown` | Next image |
-| `←` `h` `p` `<` `Backspace` `PageUp` | Previous image |
+| `→` `l` `n` `>` `Space` | Next image |
+| `←` `h` `p` `<` `Backspace` | Previous image |
+| `PageDown` `↓` `]` / `PageUp` `↑` `[` | Jump 10 images forward / back |
 | `Home` `g` / `End` `G` | First / last image |
 | `q` `Esc` `Ctrl-C` | Quit |
 

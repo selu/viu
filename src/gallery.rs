@@ -14,12 +14,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use viuer::ViuResult;
 
-const HINT: &str = "←/→ navigate · q quit";
+const HINT: &str = "←/→ navigate · PgUp/PgDn jump · q quit";
+
+/// How many images `JumpForward`/`JumpBack` move by.
+const JUMP: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     Next,
     Prev,
+    JumpForward,
+    JumpBack,
     First,
     Last,
     Quit,
@@ -292,12 +297,10 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         };
     }
     match key.code {
-        KeyCode::Right | KeyCode::PageDown | KeyCode::Char('l' | 'n' | '>' | ' ') => {
-            Some(Action::Next)
-        }
-        KeyCode::Left | KeyCode::PageUp | KeyCode::Backspace | KeyCode::Char('h' | 'p' | '<') => {
-            Some(Action::Prev)
-        }
+        KeyCode::Right | KeyCode::Char('l' | 'n' | '>' | ' ') => Some(Action::Next),
+        KeyCode::Left | KeyCode::Backspace | KeyCode::Char('h' | 'p' | '<') => Some(Action::Prev),
+        KeyCode::PageDown | KeyCode::Down | KeyCode::Char(']') => Some(Action::JumpForward),
+        KeyCode::PageUp | KeyCode::Up | KeyCode::Char('[') => Some(Action::JumpBack),
         KeyCode::Home | KeyCode::Char('g') => Some(Action::First),
         KeyCode::End | KeyCode::Char('G') => Some(Action::Last),
         KeyCode::Esc | KeyCode::Char('q') => Some(Action::Quit),
@@ -310,6 +313,8 @@ fn navigate(idx: usize, len: usize, action: Action) -> usize {
     match action {
         Action::Next => (idx + 1).min(len - 1),
         Action::Prev => idx.saturating_sub(1),
+        Action::JumpForward => (idx + JUMP).min(len - 1),
+        Action::JumpBack => idx.saturating_sub(JUMP),
         Action::First => 0,
         Action::Last => len - 1,
         Action::Quit | Action::Redraw => idx,
@@ -336,6 +341,14 @@ mod test {
         assert_eq!(
             key_action(press(KeyCode::Char('h'), none)),
             Some(Action::Prev)
+        );
+        assert_eq!(
+            key_action(press(KeyCode::PageDown, none)),
+            Some(Action::JumpForward)
+        );
+        assert_eq!(
+            key_action(press(KeyCode::Char('['), none)),
+            Some(Action::JumpBack)
         );
         assert_eq!(key_action(press(KeyCode::Home, none)), Some(Action::First));
         assert_eq!(
@@ -366,6 +379,10 @@ mod test {
         assert_eq!(navigate(2, 3, Action::Next), 2);
         assert_eq!(navigate(1, 3, Action::First), 0);
         assert_eq!(navigate(0, 3, Action::Last), 2);
+        assert_eq!(navigate(0, 25, Action::JumpForward), 10);
+        assert_eq!(navigate(20, 25, Action::JumpForward), 24);
+        assert_eq!(navigate(15, 25, Action::JumpBack), 5);
+        assert_eq!(navigate(5, 25, Action::JumpBack), 0);
     }
 
     #[test]
